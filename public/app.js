@@ -1,13 +1,14 @@
 (() => {
   'use strict';
   const $ = (s) => document.querySelector(s);
-  const sky = $('#sky'), cloudBox = $('#clouds'), list = $('#list'), form = $('#add'), input = $('#idea');
+  const world = $('#world'), grove = $('#grove'), sky = $('#sky'), cloudBox = $('#clouds'), list = $('#list'), form = $('#add'), input = $('#idea');
   const hint = $('#hint'), chip = $('#left'), counter = $('#count'), cap = $('#cap'), toast = $('#toast');
   const empty = $('#empty'), tabnote = $('#tabnote');
 
   const COLORS = ['#ffffff', '#ffb3d1', '#fff3a6', '#c9b8ff', '#b8f5d0', '#ffd0a8'];
   const GREY = [195, 204, 216];
-  const HILL = 50; // px kept clear at the bottom of the sky
+  const TREES = ['#6fd58f', '#a5e06c', '#4fc9a4', '#c7e86a'];
+  const trees = new Map();
 
   let S = { ideas: [], rules: { skyLimit: 50, puffsPerDay: 10, fadeStartHours: 72, fadeEndHours: 336, maxLength: 30 } };
   let left = null, skew = 0, tab = 'biggest', busy = false, building = new Set(), openId = null;
@@ -72,7 +73,7 @@
   const ctx = document.createElement('canvas').getContext('2d');
   const textWidth = (text, f) => { ctx.font = '700 ' + f + 'px "Baloo 2", system-ui, sans-serif'; return ctx.measureText(text).width; };
 
-  function layout(items) {
+  function layout(items, HILL) {
     const W = sky.clientWidth;
     const wide = W > 700;
     const max = Math.max(1, ...items.map((i) => i.puffs));
@@ -124,10 +125,12 @@
   }
 
   function renderSky() {
-    const items = S.ideas.filter((i) => i.sky && fresh(i) > 0);
-    empty.hidden = items.length > 0;
-    cap.textContent = items.length + ' / ' + S.rules.skyLimit + ' clouds';
-    const { H, boxes } = layout(items);
+    const items = S.ideas.filter((i) => i.sky && fresh(i) > 0 && !i.builders.length);
+    const planted = S.ideas.filter((i) => i.builders.length).sort((a, b) => a.id - b.id);
+    empty.hidden = items.length + planted.length > 0;
+    cap.textContent = items.length + ' / ' + S.rules.skyLimit + ' clouds' + (planted.length ? ' · ' + planted.length + (planted.length === 1 ? ' tree' : ' trees') : '');
+    renderGrove(planted);
+    const { H, boxes } = layout(items, planted.length ? 74 : 10); // keep the horizon clear for treetops
     sky.style.height = Math.round(H) + 'px';
     const seen = new Set();
     boxes.forEach((b, order) => {
@@ -149,12 +152,7 @@
       el.style.fontSize = b.fs.toFixed(1) + 'px';
       el.style.background = colour(b.i, b.f);
       el.style.zIndex = String(order + 1); // small clouds sit in front so they stay clickable
-      const nb = b.i.builders.length;
-      let badge = el.querySelector('.badge');
-      if (nb && !badge) { badge = document.createElement('span'); badge.className = 'badge'; badge.append(flagIcon(), document.createElement('b')); el.appendChild(badge); }
-      if (!nb && badge) badge.remove();
-      if (nb) badge.lastChild.textContent = nb > 1 ? String(nb) : '';
-      el.setAttribute('aria-label', b.i.text + ', ' + b.i.puffs + (b.i.puffs === 1 ? ' puff' : ' puffs') + (b.f < 1 ? ', fading' : '') + (nb ? ', being built by ' + b.i.builders.join(', ') : ''));
+      el.setAttribute('aria-label', b.i.text + ', ' + b.i.puffs + (b.i.puffs === 1 ? ' puff' : ' puffs') + (b.f < 1 ? ', fading' : ''));
     });
     for (const [id, el] of els) {
       if (seen.has(id)) continue;
@@ -162,21 +160,58 @@
     }
   }
 
+  // Ideas someone is building stand on the ground as trees. Puffs make them taller.
+  function renderGrove(planted) {
+    const wide = sky.clientWidth > 700;
+    const max = Math.max(1, ...S.ideas.map((i) => i.puffs));
+    const seen = new Set();
+    planted.forEach((i) => {
+      seen.add(i.id);
+      let el = trees.get(i.id);
+      if (!el) {
+        el = document.createElement('button');
+        el.type = 'button'; el.className = 'tree';
+        const canopy = document.createElement('span'); canopy.className = 'canopy'; canopy.textContent = i.text;
+        canopy.style.background = TREES[i.id % TREES.length];
+        const trunk = document.createElement('span'); trunk.className = 'trunk';
+        const sign = document.createElement('span'); sign.className = 'sign';
+        el.append(canopy, trunk, sign);
+        el.addEventListener('click', (e) => puff(i.id, e));
+        trees.set(i.id, el);
+      }
+      el.style.fontSize = ((wide ? 14 : 12) + (wide ? 14 : 7) * Math.sqrt(i.puffs / max)).toFixed(1) + 'px';
+      el.lastChild.textContent = i.builders.join(', ');
+      el.setAttribute('aria-label', i.text + ', ' + i.puffs + (i.puffs === 1 ? ' puff' : ' puffs') + ', being built by ' + i.builders.join(', '));
+    });
+    for (const [id, el] of trees) {
+      if (seen.has(id)) continue;
+      trees.delete(id); el.classList.add('gone'); setTimeout(() => el.remove(), 650);
+    }
+    // keep the grove in planting order without disturbing trees already standing
+    let prev = null;
+    planted.forEach((i) => {
+      const el = trees.get(i.id);
+      const want = prev ? prev.nextSibling : grove.firstChild;
+      if (el !== want) grove.insertBefore(el, want);
+      prev = el;
+    });
+  }
+
   function skyTime() {
     const h = new Date().getHours();
-    sky.className = h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
+    world.className = h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
   }
 
   // ---------- the ranking ----------
   const NOTES = {
-    biggest: 'Clouds in the sky, most puffed first.',
+    biggest: 'Clouds and trees, most puffed first.',
     rising: 'Most puffed in the last 24 hours.',
     new: 'Newest ideas first.',
     built: 'Ideas someone has put their name to. Use the flag on any idea to add yours.',
     all: 'Everything ever sent up, including ideas that have drifted off. Click one to bring it back.',
   };
   function renderList() {
-    let rows = S.ideas.map((i) => ({ i, f: fresh(i), up: i.sky && fresh(i) > 0 }));
+    let rows = S.ideas.map((i) => ({ i, f: fresh(i), up: i.builders.length > 0 || (i.sky && fresh(i) > 0) }));
     if (tab === 'biggest') rows = rows.filter((r) => r.up).sort((a, b) => b.i.puffs - a.i.puffs || a.i.id - b.i.id);
     if (tab === 'rising') rows = rows.filter((r) => r.i.recent > 0).sort((a, b) => b.i.recent - a.i.recent || b.i.puffs - a.i.puffs);
     if (tab === 'new') rows = rows.filter((r) => r.up).sort((a, b) => b.i.created - a.i.created);
@@ -193,7 +228,7 @@
       const num = document.createElement('span'); num.className = 'n'; num.textContent = n + 1;
       const t = document.createElement('span'); t.className = 't'; t.textContent = r.i.text;
       const notes = [];
-      if (r.i.builders.length) notes.push('Building: ' + r.i.builders.join(', '));
+      if (r.i.builders.length) notes.push('A tree. Building: ' + r.i.builders.join(', '));
       if (!r.up) notes.push('drifted off'); else if (r.f < 1) notes.push('fading');
       if (notes.length) { const s = document.createElement('small'); s.textContent = notes.join(' · '); t.appendChild(s); }
       const bar = document.createElement('span'); bar.className = 'bar'; bar.setAttribute('aria-hidden', 'true');
@@ -264,7 +299,7 @@
     busy = true;
     try {
       const r = await api('/api/ideas/' + openId + '/build', { name });
-      if (r.ok) { store.set(name); const id = openId; dlg.close(); take(r.data); wiggle(id, 'pop'); say('Flag planted. Good luck.'); bumpedNote(r.data); }
+      if (r.ok) { store.set(name); const id = openId; dlg.close(); take(r.data); wiggle(id, 'pop'); say('Planted. Good luck.'); bumpedNote(r.data); }
       else say(r.data.error === 'long' ? 'Keep your name to 20 characters.' : 'That did not work. Try again.');
     } catch (err) { say('Could not reach the sky. Try again.'); }
     busy = false;
@@ -283,15 +318,15 @@
 
   // ---------- actions ----------
   function plusOne(e) {
-    const box = sky.getBoundingClientRect();
-    if (!e || e.clientY < box.top || e.clientY > box.bottom) return;
+    const box = world.getBoundingClientRect();
+    if (!e || !e.clientX || e.clientY < box.top || e.clientY > box.bottom) return;
     const s = document.createElement('span');
     s.className = 'plus'; s.textContent = '+1';
     s.style.left = (e.clientX - box.left - 10) + 'px'; s.style.top = (e.clientY - box.top - 30) + 'px';
-    sky.appendChild(s); setTimeout(() => s.remove(), 850);
+    world.appendChild(s); setTimeout(() => s.remove(), 850);
   }
   function wiggle(id, cls) {
-    const el = els.get(id); if (!el) return;
+    const el = els.get(id) || trees.get(id); if (!el) return;
     el.classList.remove('pop', 'no'); void el.offsetWidth; el.classList.add(cls);
     setTimeout(() => el.classList.remove(cls), 500);
   }

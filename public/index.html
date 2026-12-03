@@ -28,14 +28,19 @@
   </header>
   <p id="hint" role="status"></p>
 
-  <section id="sky" class="day" aria-label="The sky">
-    <div id="stars" aria-hidden="true"></div>
-    <div id="orb" aria-hidden="true"></div>
-    <div id="clouds"></div>
-    <p id="empty" hidden>The sky is clear. Send the first idea up.</p>
-    <div id="hill">
-      <span>Click a cloud to puff it up. Grey ones are fading: one click brings them back. A flag means someone is building it.</span>
-      <span id="cap"></span>
+  <section id="world" class="day" aria-label="The sky and the grove">
+    <div id="sky">
+      <div id="stars" aria-hidden="true"></div>
+      <div id="orb" aria-hidden="true"></div>
+      <div id="clouds"></div>
+      <p id="empty" hidden>The sky is clear. Send the first idea up.</p>
+    </div>
+    <div id="ground">
+      <div id="grove" aria-label="Ideas being built"></div>
+      <div id="hill">
+        <span>Click a cloud to puff it up. Grey ones are fading: one click brings them back. When someone builds an idea, it comes down and grows as a tree.</span>
+        <span id="cap"></span>
+      </div>
     </div>
   </section>
 
@@ -65,7 +70,7 @@
     <button type="submit" class="send" id="b-go">I am building this</button>
     <button type="button" id="b-stop" hidden>I have stopped</button>
   </form>
-  <p class="fine">A cloud someone is building does not fade and is never bumped from the sky.</p>
+  <p class="fine">Put your name on it and the cloud comes down to earth as a tree. Trees do not fade, and they leave room in the sky for new ideas.</p>
 </dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js" defer></script>

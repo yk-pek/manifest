@@ -158,11 +158,12 @@ async function tx(fn) {
 
 // Over the limit: the earliest cloud nobody has puffed goes first.
 // If every cloud has been puffed, the one left alone longest goes.
-// A cloud somebody is building is never bumped.
+// An idea somebody is building is a tree, not a cloud: it takes no room in the sky and is never bumped.
 async function makeRoom(db, keepId) {
   const bumped = [];
   for (;;) {
-    const c = await db.query('SELECT count(*)::int AS n FROM ideas WHERE in_sky');
+    const c = await db.query(`SELECT count(*)::int AS n FROM ideas WHERE in_sky
+      AND NOT EXISTS (SELECT 1 FROM builders b WHERE b.idea_id = ideas.id)`);
     if (c.rows[0].n <= RULES.skyLimit) break;
     const v = await db.query(`
       SELECT id, text FROM ideas WHERE in_sky AND id <> $1
@@ -305,7 +306,7 @@ app.post('/api/ideas/:id/build', ours, async (req, res) => {
     await db.query(`
       INSERT INTO builders (idea_id, visitor, name) VALUES ($1, $2, $3)
       ON CONFLICT (idea_id, visitor) DO UPDATE SET name = EXCLUDED.name`, [id, who, name]);
-    // Taking it on brings the cloud back, fresh.
+    // Taking it on plants it: back in view, fresh.
     await db.query('UPDATE ideas SET in_sky = true, last_puff_at = now() WHERE id = $1', [id]);
     return { id, bumped: await makeRoom(db, id) };
   });
@@ -316,8 +317,15 @@ app.post('/api/ideas/:id/unbuild', ours, async (req, res) => {
   const who = visitor(req, res);
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'bad id' });
-  await pool.query('DELETE FROM builders WHERE idea_id = $1 AND visitor = $2', [id, who]);
-  await reply(res, who, { id });
+  const result = await tx(async (db) => {
+    const gone = await db.query('DELETE FROM builders WHERE idea_id = $1 AND visitor = $2', [id, who]);
+    const rest = await db.query('SELECT count(*)::int AS n FROM builders WHERE idea_id = $1', [id]);
+    if (!gone.rowCount || rest.rows[0].n) return { id };
+    // Nobody is building it any more: it goes back up as a fresh cloud, which may need room.
+    await db.query('UPDATE ideas SET in_sky = true, last_puff_at = now() WHERE id = $1', [id]);
+    return { id, bumped: await makeRoom(db, id) };
+  });
+  await reply(res, who, result);
 });
 
 app.use((err, req, res, next) => {

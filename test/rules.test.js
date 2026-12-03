@@ -114,9 +114,11 @@ test('I am building this', async () => {
   r = await b(`/api/ideas/${one}/build`, { name: 'Bo' });
   assert.deepEqual(find(r.data, 'one').builders, ['Ada L', 'Bo']);
   assert.deepEqual((await b('/api/state')).data.me.building, [one]);
-  // "one" is the earliest unpuffed cloud, but it is being built, so "two" goes
+  // "one" is a tree now and takes no room in the sky: four clouds, so "six" fits
   r = await a('/api/ideas', { text: 'six' });
-  assert.deepEqual(r.data.bumped, ['two']);
+  assert.deepEqual(r.data.bumped, []);
+  r = await a('/api/ideas', { text: 'seven' });
+  assert.deepEqual(r.data.bumped, ['two'], 'the tree is never the one bumped');
   // and it does not drift off with age
   await pool.query(`UPDATE ideas SET last_puff_at = now() - interval '900 hours' WHERE id = $1`, [one]);
   await pool.query(`UPDATE ideas SET in_sky = false WHERE in_sky AND last_puff_at < now() - interval '336 hours'
@@ -126,10 +128,19 @@ test('I am building this', async () => {
   r = await a(`/api/ideas/${one}/unbuild`, {});
   assert.deepEqual(find(r.data, 'one').builders, ['Bo']);
   assert.deepEqual(r.data.me.building, []);
-  // taking on a drifted idea brings it back
-  r = await b(`/api/ideas/${find(r.data, 'two').id}/build`, { name: 'Bo' });
+  assert.deepEqual(r.data.bumped ?? [], [], 'still a tree while Bo is on it');
+  // taking on a drifted idea plants it without bumping anything
+  const two = find(r.data, 'two').id;
+  r = await b(`/api/ideas/${two}/build`, { name: 'Bo' });
   assert.equal(find(r.data, 'two').sky, true);
-  assert.equal(inSky(r.data).length, 5);
+  assert.deepEqual(r.data.bumped, []);
+  // the last builder leaving sends it back up as a cloud, and the full sky makes room
+  r = await b(`/api/ideas/${one}/unbuild`, {});
+  assert.deepEqual(find(r.data, 'one').builders, []);
+  assert.deepEqual(r.data.bumped, ['three']);
+  const clouds = r.data.ideas.filter((i) => i.sky && !i.builders.length);
+  assert.equal(clouds.length, 5);
+  assert.ok(clouds.some((i) => i.text === 'one'));
 });
 
 test.after(async () => { server.close(); server.closeAllConnections(); await pool.end(); });
