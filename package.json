@@ -1,0 +1,20 @@
+{
+  "name": "manifest",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Manifest: a sky of ideas for the Alternet. Send one up in 30 characters; click clouds to puff them.",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@fontsource-variable/baloo-2": "^5.1.0",
+    "express": "^5.1.0",
+    "pg": "^8.13.0"
+  }
+}

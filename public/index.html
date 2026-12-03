@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manifest</title>
+<meta name="description" content="What should we build? Send an idea up in 30 characters and puff the ones you like.">
+<link rel="icon" href="/cloud.svg" type="image/svg+xml">
+<link rel="preload" href="/fonts/baloo-2-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">
+      <h1>Manifest</h1>
+      <p>What should we build? Say it in 30 characters.</p>
+    </div>
+    <form id="add" autocomplete="off">
+      <label for="idea" class="hide">Your idea</label>
+      <div class="field">
+        <input id="idea" name="idea" maxlength="30" placeholder="an idea, 30 characters max" enterkeyhint="send">
+        <span id="count" aria-hidden="true">0/30</span>
+      </div>
+      <button type="submit" class="send">Send it up</button>
+    </form>
+    <span id="left" class="chip" aria-live="polite">&nbsp;</span>
+  </header>
+  <p id="hint" role="status"></p>
+
+  <section id="sky" class="day" aria-label="The sky">
+    <div id="stars" aria-hidden="true"></div>
+    <div id="orb" aria-hidden="true"></div>
+    <div id="clouds"></div>
+    <p id="empty" hidden>The sky is clear. Send the first idea up.</p>
+    <div id="hill">
+      <span>Click a cloud to puff it up. Grey ones are fading: one click brings them back.</span>
+      <span id="cap"></span>
+    </div>
+  </section>
+
+  <section class="ranking">
+    <div class="tabs" role="group" aria-label="Sort the ranking">
+      <h2>The ranking</h2>
+      <button type="button" data-tab="biggest" aria-pressed="true">Biggest</button>
+      <button type="button" data-tab="rising" aria-pressed="false">Rising</button>
+      <button type="button" data-tab="new" aria-pressed="false">New</button>
+      <button type="button" data-tab="all" aria-pressed="false">All-time</button>
+    </div>
+    <p id="tabnote"></p>
+    <ol id="list"></ol>
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js" defer></script>
+</body>
+</html>

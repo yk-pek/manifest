@@ -1,0 +1,288 @@
+(() => {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const sky = $('#sky'), cloudBox = $('#clouds'), list = $('#list'), form = $('#add'), input = $('#idea');
+  const hint = $('#hint'), chip = $('#left'), counter = $('#count'), cap = $('#cap'), toast = $('#toast');
+  const empty = $('#empty'), tabnote = $('#tabnote');
+
+  const COLORS = ['#ffffff', '#ffb3d1', '#fff3a6', '#c9b8ff', '#b8f5d0', '#ffd0a8'];
+  const GREY = [195, 204, 216];
+  const HILL = 50; // px kept clear at the bottom of the sky
+
+  let S = { ideas: [], rules: { skyLimit: 50, puffsPerDay: 10, fadeStartHours: 72, fadeEndHours: 336, maxLength: 30 } };
+  let left = null, skew = 0, tab = 'biggest', busy = false;
+  const els = new Map();
+
+  // ---------- helpers ----------
+  const now = () => Date.now() + skew;
+  const normalise = (t) => {
+    const lower = t.toLowerCase();
+    return lower.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '') || lower;
+  };
+  const clean = (t) => t.normalize('NFC').replace(/\s+/g, ' ').trim();
+  const fresh = (i) => {
+    const age = (now() - i.last) / 3600000, a = S.rules.fadeStartHours, b = S.rules.fadeEndHours;
+    return age <= a ? 1 : Math.max(0, 1 - (age - a) / (b - a));
+  };
+  const colour = (i, f) => {
+    const hex = COLORS[i.id % COLORS.length];
+    const rgb = [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
+    return 'rgb(' + rgb.map((c, k) => Math.round(GREY[k] + (c - GREY[k]) * f)).join(',') + ')';
+  };
+  const rand = (seed) => { // small deterministic hash -> 0..1
+    let x = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16;
+    return (x >>> 0) / 4294967296;
+  };
+  let toastTimer;
+  const say = (msg) => {
+    toast.textContent = msg; toast.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 3600);
+  };
+
+  // ---------- talking to the server ----------
+  async function api(path, body) {
+    const r = await fetch(path, body === undefined ? { cache: 'no-store' } : {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Manifest': '1' }, body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, data };
+  }
+  function take(data) {
+    if (data.ideas) { S = { ideas: data.ideas, rules: data.rules }; skew = data.now - Date.now(); }
+    if (data.me) left = data.me.left;
+    render();
+  }
+  async function refresh() {
+    try { const r = await api('/api/state'); if (r.ok) take(r.data); } catch (e) { /* offline: try again later */ }
+  }
+
+  // ---------- the sky ----------
+  const ctx = document.createElement('canvas').getContext('2d');
+  const textWidth = (text, f) => { ctx.font = '700 ' + f + 'px "Baloo 2", system-ui, sans-serif'; return ctx.measureText(text).width; };
+
+  function layout(items) {
+    const W = sky.clientWidth;
+    const wide = W > 700;
+    const max = Math.max(1, ...items.map((i) => i.puffs));
+    const fMin = wide ? 14 : 12, fMax = wide ? 46 : 30;
+    let boxes = items.map((i) => {
+      const f = fresh(i);
+      const base = fMin + (fMax - fMin) * Math.sqrt(i.puffs / max);
+      return { i, f, font: Math.max(11, base * (0.62 + 0.38 * f)) };
+    });
+    const size = (b, s) => {
+      b.fs = Math.max(11, b.font * s);
+      b.w = Math.min(W - 8, textWidth(b.i.text, b.fs) + 2.2 * b.fs);
+      b.h = 2.8 * b.fs; // body 2em + 0.8em of bumps on top
+    };
+    boxes.forEach((b) => size(b, 1));
+    // Room: grow the sky first, then shrink the type if it still will not fit.
+    const base = wide ? 620 : 560;
+    const need = boxes.reduce((a, b) => a + b.w * b.h, 0) * 1.55;
+    let H = Math.max(base, Math.min(need / W + HILL, base * (wide ? 1.5 : 2.6)));
+    const room = W * (H - HILL);
+    if (need > room) { const s = Math.sqrt(room / need); boxes.forEach((b) => size(b, s)); }
+
+    boxes.sort((a, b) => b.w * b.h - a.w * a.h);
+    const placed = [];
+    const overlap = (x, y, b) => {
+      let total = 0;
+      for (const p of placed) {
+        const ox = Math.min(x + b.w, p.x + p.w) - Math.max(x, p.x) - 0.1 * Math.min(b.w, p.w);
+        const oy = Math.min(y + b.h, p.y + p.h) - Math.max(y, p.y) - 0.12 * Math.min(b.h, p.h);
+        if (ox > 0 && oy > 0) total += ox * oy;
+      }
+      return total;
+    };
+    for (const b of boxes) {
+      const maxX = Math.max(0, W - b.w - 4), maxY = Math.max(0, H - HILL - b.h - 6);
+      const hx = rand(b.i.id * 7 + 1) * maxX, hy = rand(b.i.id * 13 + 5) * maxY;
+      let best = null;
+      for (let t = 0; t < 420; t++) {
+        const r = 9 * Math.sqrt(t) * (wide ? 1.6 : 1), a = t * 2.39996;
+        const x = Math.min(maxX, Math.max(4, hx + r * Math.cos(a)));
+        const y = Math.min(maxY, Math.max(4, hy + r * Math.sin(a) * 0.75));
+        const o = overlap(x, y, b);
+        if (!best || o < best.o) best = { x, y, o };
+        if (o === 0) break;
+      }
+      b.x = best.x; b.y = best.y; placed.push(b);
+    }
+    return { H, boxes };
+  }
+
+  function renderSky() {
+    const items = S.ideas.filter((i) => i.sky && fresh(i) > 0);
+    empty.hidden = items.length > 0;
+    cap.textContent = items.length + ' / ' + S.rules.skyLimit + ' clouds';
+    const { H, boxes } = layout(items);
+    sky.style.height = Math.round(H) + 'px';
+    const seen = new Set();
+    boxes.forEach((b, order) => {
+      seen.add(b.i.id);
+      let el = els.get(b.i.id);
+      if (!el) {
+        el = document.createElement('button');
+        el.type = 'button'; el.className = 'cloud in';
+        el.textContent = b.i.text;
+        el.style.animationDelay = (-rand(b.i.id) * 7).toFixed(2) + 's';
+        el.style.animationDuration = (6 + rand(b.i.id * 3) * 4).toFixed(2) + 's';
+        el.addEventListener('click', (e) => puff(b.i.id, e));
+        cloudBox.appendChild(el); els.set(b.i.id, el);
+        requestAnimationFrame(() => requestAnimationFrame(() => el.classList.remove('in')));
+      }
+      el.style.left = b.x.toFixed(1) + 'px';
+      el.style.top = (b.y + 0.8 * b.fs).toFixed(1) + 'px';
+      el.style.fontSize = b.fs.toFixed(1) + 'px';
+      el.style.background = colour(b.i, b.f);
+      el.style.zIndex = String(order + 1); // small clouds sit in front so they stay clickable
+      el.setAttribute('aria-label', b.i.text + ', ' + b.i.puffs + (b.i.puffs === 1 ? ' puff' : ' puffs') + (b.f < 1 ? ', fading' : ''));
+    });
+    for (const [id, el] of els) {
+      if (seen.has(id)) continue;
+      els.delete(id); el.classList.add('gone'); setTimeout(() => el.remove(), 900);
+    }
+  }
+
+  function skyTime() {
+    const h = new Date().getHours();
+    sky.className = h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
+  }
+
+  // ---------- the ranking ----------
+  const NOTES = {
+    biggest: 'Clouds in the sky, most puffed first.',
+    rising: 'Most puffed in the last 24 hours.',
+    new: 'Newest ideas first.',
+    all: 'Everything ever sent up, including ideas that have drifted off. Click one to bring it back.',
+  };
+  function renderList() {
+    let rows = S.ideas.map((i) => ({ i, f: fresh(i), up: i.sky && fresh(i) > 0 }));
+    if (tab === 'biggest') rows = rows.filter((r) => r.up).sort((a, b) => b.i.puffs - a.i.puffs || a.i.id - b.i.id);
+    if (tab === 'rising') rows = rows.filter((r) => r.i.recent > 0).sort((a, b) => b.i.recent - a.i.recent || b.i.puffs - a.i.puffs);
+    if (tab === 'new') rows = rows.filter((r) => r.up).sort((a, b) => b.i.created - a.i.created);
+    if (tab === 'all') rows = rows.sort((a, b) => b.i.puffs - a.i.puffs || a.i.id - b.i.id);
+    rows = rows.slice(0, 100);
+    const value = (r) => (tab === 'rising' ? r.i.recent : r.i.puffs);
+    const max = Math.max(1, ...rows.map(value));
+    tabnote.textContent = NOTES[tab];
+    list.replaceChildren(...rows.map((r, n) => {
+      const li = document.createElement('li');
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'row' + (r.up ? '' : ' off');
+      const num = document.createElement('span'); num.className = 'n'; num.textContent = n + 1;
+      const t = document.createElement('span'); t.className = 't'; t.textContent = r.i.text;
+      if (!r.up || r.f < 1) {
+        const s = document.createElement('small');
+        s.textContent = r.up ? 'fading' : 'drifted off';
+        t.appendChild(s);
+      }
+      const bar = document.createElement('span'); bar.className = 'bar'; bar.setAttribute('aria-hidden', 'true');
+      const fill = document.createElement('i');
+      fill.style.width = Math.round(value(r) / max * 100) + '%';
+      fill.style.background = r.i.id % COLORS.length === 0 ? '#8fd6ff' : colour(r.i, r.up ? r.f : 0);
+      bar.appendChild(fill);
+      const p = document.createElement('span'); p.className = 'p';
+      p.textContent = (tab === 'rising' ? '+' : '') + value(r);
+      b.append(num, t, bar, p);
+      b.addEventListener('click', (e) => puff(r.i.id, e));
+      li.appendChild(b);
+      return li;
+    }));
+    if (!rows.length) {
+      const li = document.createElement('li'); li.className = 'none';
+      li.textContent = tab === 'rising' ? 'Nothing puffed in the last 24 hours.' : 'Nothing here yet.';
+      list.appendChild(li);
+    }
+  }
+
+  function renderChip() {
+    if (left === null) return;
+    chip.classList.toggle('out', left === 0);
+    if (left > 0) { chip.textContent = left + (left === 1 ? ' puff' : ' puffs') + ' left today'; return; }
+    const d = new Date(now()); const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+    const mins = Math.max(1, Math.round((next - now()) / 60000));
+    chip.textContent = 'Out of puffs. More in ' + (mins >= 60 ? Math.round(mins / 60) + 'h' : mins + 'm');
+  }
+
+  function render() { skyTime(); renderSky(); renderList(); renderChip(); }
+
+  // ---------- actions ----------
+  function plusOne(e) {
+    const box = sky.getBoundingClientRect();
+    if (!e || e.clientY < box.top || e.clientY > box.bottom) return;
+    const s = document.createElement('span');
+    s.className = 'plus'; s.textContent = '+1';
+    s.style.left = (e.clientX - box.left - 10) + 'px'; s.style.top = (e.clientY - box.top - 30) + 'px';
+    sky.appendChild(s); setTimeout(() => s.remove(), 850);
+  }
+  function wiggle(id, cls) {
+    const el = els.get(id); if (!el) return;
+    el.classList.remove('pop', 'no'); void el.offsetWidth; el.classList.add(cls);
+    setTimeout(() => el.classList.remove(cls), 500);
+  }
+  function bumpedNote(data) {
+    if (data.bumped && data.bumped.length) say('"' + data.bumped[0] + '" drifted off to make room.');
+  }
+
+  async function puff(id, e) {
+    if (busy) return;
+    if (left === 0) { wiggle(id, 'no'); say('You are out of puffs for today.'); return; }
+    busy = true;
+    try {
+      const r = await api('/api/ideas/' + id + '/puff', {});
+      if (r.ok) { plusOne(e); take(r.data); wiggle(id, 'pop'); bumpedNote(r.data); }
+      else if (r.status === 429) { take(r.data); wiggle(id, 'no'); say('You are out of puffs for today.'); }
+      else { say('That did not work. Try again.'); refresh(); }
+    } catch (err) { say('Could not reach the sky. Try again.'); }
+    busy = false;
+  }
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = clean(input.value);
+    if (!text || busy) return;
+    busy = true;
+    try {
+      const r = await api('/api/ideas', { text });
+      if (r.ok || r.status === 429) {
+        take(r.data); input.value = ''; typing();
+        if (r.data.created) say('Up it goes.');
+        else if (r.status === 429) say('That one is already up there, and you are out of puffs.');
+        else say('Already up there, so you puffed it.');
+        if (r.data.id) wiggle(r.data.id, 'pop');
+        bumpedNote(r.data);
+      } else say(r.data.error === 'long' ? 'Keep it to 30 characters.' : 'That did not work. Try again.');
+    } catch (err) { say('Could not reach the sky. Try again.'); }
+    busy = false;
+  });
+
+  function typing() {
+    const text = clean(input.value);
+    counter.textContent = [...input.value].length + '/' + S.rules.maxLength;
+    const key = text && normalise(text);
+    const twin = key && S.ideas.find((i) => normalise(i.text) === key);
+    hint.textContent = twin ? '"' + twin.text + '" is already ' + (twin.sky ? 'up there' : 'on the list') + '. Sending it will puff it.' : '';
+  }
+  input.addEventListener('input', typing);
+
+  document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => {
+    tab = b.dataset.tab;
+    document.querySelectorAll('[data-tab]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    renderList();
+  }));
+
+  // ---------- live ----------
+  function live() {
+    if (!window.EventSource) return;
+    const es = new EventSource('/events');
+    es.onmessage = (m) => { try { take(JSON.parse(m.data)); } catch (e) { /* ignore a bad frame */ } };
+  }
+  let resizeTimer;
+  window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderSky, 150); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+  setInterval(refresh, 30000); // also covers proxies that hold back live updates
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(renderSky);
+
+  refresh().then(live);
+})();
