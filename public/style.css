@@ -55,7 +55,12 @@ h1 { margin: 0; font-size: 44px; font-weight: 800; line-height: 1; }
 .claim strong { font-weight: 800; }
 #claim { min-height: 44px; padding: 0 20px; border: 2px solid var(--ink); border-radius: 999px; background: var(--pink); font-size: 16px; font-weight: 700; cursor: pointer; }
 #claim:hover { background: #ff9cc7; }
-.tree { display: flex; flex-direction: column; align-items: center; padding: 1.4em 0 6px; border: 0; background: none; font-weight: 700; line-height: 1; color: var(--ink); cursor: pointer; transform-origin: 50% 100%; animation: grow .7s cubic-bezier(.3,1.5,.5,1); transition: font-size .5s cubic-bezier(.3,1.6,.5,1); }
+.cloud.storm { animation: none; pointer-events: none; transition: left 1s ease-in-out, top 1s ease-in-out, background .7s, opacity .6s, translate .8s; }
+.rain { position: absolute; z-index: 140; pointer-events: none; overflow: hidden; }
+.drop { position: absolute; top: -18px; width: 4px; height: 16px; border-radius: 3px; background: #2f6fd0; opacity: .85; animation: fall .55s linear infinite; }
+#world.night .drop { background: #d6e8ff; }
+@keyframes fall { to { translate: 0 var(--fall); } }
+.tree { display: flex; flex-direction: column; align-items: center; padding: 1.4em 0 6px; border: 0; background: none; font-weight: 700; line-height: 1; color: var(--ink); cursor: pointer; transform-origin: 50% 100%; animation: grow .7s cubic-bezier(.3,1.5,.5,1) backwards; transition: font-size .5s cubic-bezier(.3,1.6,.5,1); }
 .tree .canopy { position: relative; isolation: isolate; display: flex; align-items: center; min-height: 2.6em; padding: .2em 1.2em 0; border-radius: 999px; white-space: nowrap; }
 .tree .canopy::before, .tree .canopy::after { content: ""; position: absolute; z-index: -1; border-radius: 50%; background: inherit; }
 .tree .canopy::before { width: 2.3em; height: 2.3em; left: 12%; top: -1em; }

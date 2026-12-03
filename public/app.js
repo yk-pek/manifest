@@ -9,6 +9,8 @@
   const GREY = [195, 204, 216];
   const TREES = ['#6fd58f', '#a5e06c', '#4fc9a4', '#c7e86a'];
   const trees = new Map();
+  const raining = new Set(); // ideas whose cloud is raining itself into a tree right now
+  const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   let S = { ideas: [], rules: { skyLimit: 50, puffsPerDay: 10, fadeStartHours: 72, fadeEndHours: 336, maxLength: 30 } };
   let left = null, skew = 0, tab = 'biggest', busy = false, building = new Set(), openId = null, claiming = false;
@@ -157,8 +159,43 @@
     });
     for (const [id, el] of els) {
       if (seen.has(id)) continue;
-      els.delete(id); el.classList.add('gone'); setTimeout(() => el.remove(), 900);
+      els.delete(id);
+      if (trees.has(id) && !calm) { rainDown(id, el, H); continue; }
+      el.classList.add('gone'); setTimeout(() => el.remove(), 900);
     }
+  }
+
+  // A claimed cloud drifts over its spot on the ground, turns grey, rains, and the tree grows where the rain lands.
+  function rainDown(id, el, H) {
+    const tree = trees.get(id);
+    raining.add(id);
+    const spot = tree.getBoundingClientRect(), box = sky.getBoundingClientRect();
+    const w = el.offsetWidth, h = el.offsetHeight;
+    const left = Math.min(Math.max(4, spot.left + spot.width / 2 - box.left - w / 2), Math.max(4, sky.clientWidth - w - 4));
+    const top = Math.max(10, H - h - 120);
+    el.classList.add('storm');
+    el.style.zIndex = '150';
+    el.style.left = left + 'px'; el.style.top = top + 'px';
+    el.style.background = '#93a4c0';
+    setTimeout(() => {
+      const rain = document.createElement('div');
+      rain.className = 'rain';
+      const fall = Math.max(60, tree.getBoundingClientRect().bottom - sky.getBoundingClientRect().top - top - h - 6);
+      rain.style.left = left + 'px'; rain.style.top = (top + h - 4) + 'px';
+      rain.style.width = w + 'px'; rain.style.height = fall + 'px';
+      rain.style.setProperty('--fall', (fall + 20) + 'px');
+      const n = Math.max(16, Math.round(w / 7));
+      for (let k = 0; k < n; k++) {
+        const d = document.createElement('span'); d.className = 'drop';
+        d.style.left = (4 + Math.random() * 92).toFixed(1) + '%';
+        d.style.animationDuration = (0.45 + Math.random() * 0.3).toFixed(2) + 's';
+        d.style.animationDelay = (-Math.random() * 0.7).toFixed(2) + 's';
+        rain.appendChild(d);
+      }
+      world.appendChild(rain);
+      setTimeout(() => { el.classList.add('gone'); }, 1300);
+      setTimeout(() => { rain.remove(); el.remove(); raining.delete(id); }, 2000);
+    }, 1000);
   }
 
   // Ideas someone is building stand on the ground as trees. Puffs make them taller.
@@ -178,6 +215,7 @@
         const sign = document.createElement('span'); sign.className = 'sign';
         el.append(canopy, trunk, sign);
         el.addEventListener('click', (e) => puff(i.id, e));
+        if (els.has(i.id) && !calm) el.style.animationDelay = '1.9s'; // its cloud rains first
         trees.set(i.id, el);
       }
       el.style.fontSize = ((wide ? 14 : 12) + (wide ? 14 : 7) * Math.sqrt(i.puffs / max)).toFixed(1) + 'px';
@@ -310,7 +348,11 @@
     busy = true;
     try {
       const r = await api('/api/ideas/' + id + '/build', { name });
-      if (r.ok) { store.set(name); take(r.data); wiggle(id, 'pop'); say('Planted as ' + name + '. Good luck.'); bumpedNote(r.data); }
+      if (r.ok) {
+        store.set(name); take(r.data); wiggle(id, 'pop'); say('Planted as ' + name + '. Good luck.'); bumpedNote(r.data);
+        const t = trees.get(id); // bring the spot where it lands into view
+        if (t) t.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
+      }
       else say(r.data.error === 'long' ? 'Keep your name to 20 characters.' : 'That did not work. Try again.');
     } catch (err) { say('Could not reach the sky. Try again.'); }
     busy = false;
@@ -354,6 +396,7 @@
     world.appendChild(s); setTimeout(() => s.remove(), 850);
   }
   function wiggle(id, cls) {
+    if (raining.has(id)) return; // let the rain finish
     const el = els.get(id) || trees.get(id); if (!el) return;
     el.classList.remove('pop', 'no'); void el.offsetWidth; el.classList.add(cls);
     setTimeout(() => el.classList.remove(cls), 500);
