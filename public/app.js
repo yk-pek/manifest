@@ -11,8 +11,8 @@
   const trees = new Map();
 
   let S = { ideas: [], rules: { skyLimit: 50, puffsPerDay: 10, fadeStartHours: 72, fadeEndHours: 336, maxLength: 30 } };
-  let left = null, skew = 0, tab = 'biggest', busy = false, building = new Set(), openId = null, picking = false;
-  const bOver = $('#b-over'), bPickRow = $('#b-pickrow'), bPick = $('#b-pick'), bWho = $('#b-who');
+  let left = null, skew = 0, tab = 'biggest', busy = false, building = new Set(), openId = null, claiming = false;
+  const claimBtn = $('#claim'), claimBar = $('#claimbar');
   const dlg = $('#build'), bTitle = $('#b-title'), bNames = $('#b-names'), bForm = $('#b-form'), bName = $('#b-name'), bGo = $('#b-go'), bStop = $('#b-stop');
   const els = new Map();
 
@@ -200,7 +200,7 @@
 
   function skyTime() {
     const h = new Date().getHours();
-    world.className = h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night';
+    world.className = (h >= 5 && h < 8 ? 'dawn' : h >= 8 && h < 17 ? 'day' : h >= 17 && h < 20 ? 'dusk' : 'night') + (claiming ? ' claiming' : '');
   }
 
   // ---------- the ranking ----------
@@ -275,11 +275,6 @@
     if (openId === null) return;
     const i = S.ideas.find((x) => x.id === openId);
     if (!i) { dlg.close(); return; }
-    bOver.textContent = picking ? 'Claim an idea to build' : 'Who is building';
-    bPickRow.hidden = !picking;
-    bTitle.hidden = picking;
-    bWho.hidden = !picking || !i.builders.length;
-    bNames.hidden = picking && !i.builders.length;
     const isMine = building.has(i.id);
     bTitle.textContent = i.text;
     bNames.replaceChildren(...(i.builders.length ? i.builders : [null]).map((n) => {
@@ -291,24 +286,41 @@
     bStop.hidden = !isMine;
   }
   function openBuild(id) {
-    picking = false; openId = id; bName.value = store.get(); renderBuild();
+    openId = id; bName.value = store.get(); renderBuild();
     if (!dlg.open) dlg.showModal();
   }
-  // From the "Claim an idea" button: choose the idea first.
-  function openPick() {
-    const choices = S.ideas.filter((i) => i.builders.length || (i.sky && fresh(i) > 0)).sort((a, b) => b.puffs - a.puffs || a.id - b.id);
-    if (!choices.length) { say('Send an idea up first, then claim it.'); input.focus(); return; }
-    bPick.replaceChildren(...choices.map((i) => {
-      const o = document.createElement('option'); o.value = String(i.id);
-      o.textContent = i.text + (i.builders.length ? ' (' + i.builders.length + ' building)' : '');
-      return o;
-    }));
-    picking = true; openId = choices[0].id; bName.value = store.get(); renderBuild();
-    if (!dlg.open) dlg.showModal();
+  dlg.addEventListener('close', () => { openId = null; });
+
+  // Claiming: press Claim, then click a cloud, and it becomes a tree.
+  function setClaiming(on) {
+    claiming = on;
+    claimBar.hidden = !on;
+    claimBtn.textContent = on ? 'Cancel' : 'Claim an idea';
+    skyTime();
+    if (on) world.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
-  bPick.addEventListener('change', () => { openId = Number(bPick.value); renderBuild(); });
-  $('#claim').addEventListener('click', openPick);
-  dlg.addEventListener('close', () => { openId = null; picking = false; });
+  claimBtn.addEventListener('click', () => {
+    if (!claiming && !S.ideas.some((i) => i.builders.length || (i.sky && fresh(i) > 0))) { say('Send an idea up first, then claim it.'); input.focus(); return; }
+    setClaiming(!claiming);
+  });
+  $('#claim-cancel').addEventListener('click', () => setClaiming(false));
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && claiming) setClaiming(false); });
+  async function plant(id, name) {
+    if (busy) return;
+    busy = true;
+    try {
+      const r = await api('/api/ideas/' + id + '/build', { name });
+      if (r.ok) { store.set(name); take(r.data); wiggle(id, 'pop'); say('Planted as ' + name + '. Good luck.'); bumpedNote(r.data); }
+      else say(r.data.error === 'long' ? 'Keep your name to 20 characters.' : 'That did not work. Try again.');
+    } catch (err) { say('Could not reach the sky. Try again.'); }
+    busy = false;
+  }
+  function claim(id) {
+    setClaiming(false);
+    const name = store.get();
+    if (name && !building.has(id)) plant(id, name); // we know who you are: straight to a tree
+    else openBuild(id); // first time (or already yours): ask for or show the name
+  }
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   $('#b-close').addEventListener('click', () => dlg.close());
   bForm.addEventListener('submit', async (e) => {
@@ -316,13 +328,9 @@
     const name = clean(bName.value);
     if (!name) { bName.focus(); return; }
     if (busy || openId === null) return;
-    busy = true;
-    try {
-      const r = await api('/api/ideas/' + openId + '/build', { name });
-      if (r.ok) { store.set(name); const id = openId; dlg.close(); take(r.data); wiggle(id, 'pop'); say('Planted. Good luck.'); bumpedNote(r.data); }
-      else say(r.data.error === 'long' ? 'Keep your name to 20 characters.' : 'That did not work. Try again.');
-    } catch (err) { say('Could not reach the sky. Try again.'); }
-    busy = false;
+    const id = openId;
+    dlg.close();
+    await plant(id, name);
   });
   bStop.addEventListener('click', async () => {
     if (busy || openId === null) return;
@@ -355,6 +363,7 @@
   }
 
   async function puff(id, e) {
+    if (claiming) { claim(id); return; }
     if (busy) return;
     if (left === 0) { wiggle(id, 'no'); say('You are out of puffs for today.'); return; }
     busy = true;

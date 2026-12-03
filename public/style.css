@@ -117,17 +117,21 @@ dialog h3 { margin: 0 0 12px; font-size: 28px; font-weight: 800; line-height: 1.
 #b-names li { padding: 5px 14px 3px; border-radius: 999px; background: #b8f5d0; font-size: 17px; font-weight: 700; }
 #b-names li.you { background: var(--pink); }
 #b-names li.nobody { padding: 0; background: none; font-weight: 500; color: var(--soft); }
-#b-pickrow { display: flex; flex-direction: column; gap: 6px; margin: 0 0 14px; }
-#b-pickrow[hidden], #b-who[hidden] { display: none; }
-#b-pickrow label { font-size: 15px; font-weight: 700; }
-#b-pick { height: 48px; padding: 0 14px; border: 2px solid var(--ink); border-radius: 14px; font: inherit; font-size: 17px; font-weight: 700; color: var(--ink); background: #fff; }
-#b-who { margin-bottom: 4px !important; }
 #b-form { display: flex; flex-direction: column; gap: 8px; }
 #b-form label { font-size: 15px; font-weight: 700; }
 #b-name { height: 48px; padding: 0 18px; border: 2px solid var(--ink); border-radius: 999px; font-size: 17px; background: #fff; }
 #b-stop { min-height: 44px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; font-weight: 700; cursor: pointer; }
 #b-stop[hidden] { display: none; }
 dialog .fine { margin: 14px 0 0; font-size: 14px; font-weight: 500; color: var(--soft); }
+
+#claimbar { position: fixed; left: 50%; top: 14px; translate: -50% 0; z-index: 350; display: flex; align-items: center; gap: 14px; max-width: 94vw; padding: 8px 8px 8px 22px; border: 2px solid var(--ink); border-radius: 999px; background: var(--sun); font-size: 17px; font-weight: 800; box-shadow: 0 6px 0 rgba(27, 36, 64, .25); }
+#claimbar[hidden] { display: none; }
+#claim-cancel { min-height: 44px; padding: 0 18px; border: 2px solid var(--ink); border-radius: 999px; background: #fff; font-weight: 700; cursor: pointer; }
+#world.claiming .cloud { outline: 3px dashed var(--ink); outline-offset: 3px; cursor: copy; animation-duration: 1.6s !important; }
+#world.claiming .cloud:hover { outline-style: solid; filter: brightness(1.08); }
+#world.claiming .tree { cursor: copy; }
+#world.claiming .tree .canopy { outline: 3px dashed var(--ink); outline-offset: 3px; }
+#world.claiming #claim { background: #fff; }
 
 #toast { position: fixed; left: 50%; bottom: 24px; translate: -50% 20px; max-width: min(92vw, 520px); padding: 12px 20px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 16px; font-weight: 700; text-align: center; opacity: 0; pointer-events: none; transition: opacity .3s, translate .3s; z-index: 400; }
 #toast.show { opacity: 1; translate: -50% 0; }
