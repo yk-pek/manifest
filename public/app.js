@@ -10,7 +10,8 @@
   const HILL = 50; // px kept clear at the bottom of the sky
 
   let S = { ideas: [], rules: { skyLimit: 50, puffsPerDay: 10, fadeStartHours: 72, fadeEndHours: 336, maxLength: 30 } };
-  let left = null, skew = 0, tab = 'biggest', busy = false;
+  let left = null, skew = 0, tab = 'biggest', busy = false, building = new Set(), openId = null;
+  const dlg = $('#build'), bTitle = $('#b-title'), bNames = $('#b-names'), bForm = $('#b-form'), bName = $('#b-name'), bGo = $('#b-go'), bStop = $('#b-stop');
   const els = new Map();
 
   // ---------- helpers ----------
@@ -20,7 +21,18 @@
     return lower.normalize('NFKD').replace(/[^\p{L}\p{N}]+/gu, '') || lower;
   };
   const clean = (t) => t.normalize('NFC').replace(/\s+/g, ' ').trim();
+  const flagIcon = () => {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('width', '16'); svg.setAttribute('height', '16'); svg.setAttribute('aria-hidden', 'true');
+    const p = document.createElementNS(ns, 'path');
+    p.setAttribute('d', 'M3.5 15V1.5M3.5 2.5h9l-2.2 3 2.2 3h-9');
+    p.setAttribute('fill', 'none'); p.setAttribute('stroke', 'currentColor'); p.setAttribute('stroke-width', '2');
+    p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(p); return svg;
+  };
   const fresh = (i) => {
+    if (i.builders && i.builders.length) return 1; // being built: does not fade
     const age = (now() - i.last) / 3600000, a = S.rules.fadeStartHours, b = S.rules.fadeEndHours;
     return age <= a ? 1 : Math.max(0, 1 - (age - a) / (b - a));
   };
@@ -49,7 +61,7 @@
   }
   function take(data) {
     if (data.ideas) { S = { ideas: data.ideas, rules: data.rules }; skew = data.now - Date.now(); }
-    if (data.me) left = data.me.left;
+    if (data.me) { left = data.me.left; building = new Set(data.me.building || []); }
     render();
   }
   async function refresh() {
@@ -124,7 +136,8 @@
       if (!el) {
         el = document.createElement('button');
         el.type = 'button'; el.className = 'cloud in';
-        el.textContent = b.i.text;
+        const label = document.createElement('span'); label.className = 'label'; label.textContent = b.i.text;
+        el.appendChild(label);
         el.style.animationDelay = (-rand(b.i.id) * 7).toFixed(2) + 's';
         el.style.animationDuration = (6 + rand(b.i.id * 3) * 4).toFixed(2) + 's';
         el.addEventListener('click', (e) => puff(b.i.id, e));
@@ -136,7 +149,12 @@
       el.style.fontSize = b.fs.toFixed(1) + 'px';
       el.style.background = colour(b.i, b.f);
       el.style.zIndex = String(order + 1); // small clouds sit in front so they stay clickable
-      el.setAttribute('aria-label', b.i.text + ', ' + b.i.puffs + (b.i.puffs === 1 ? ' puff' : ' puffs') + (b.f < 1 ? ', fading' : ''));
+      const nb = b.i.builders.length;
+      let badge = el.querySelector('.badge');
+      if (nb && !badge) { badge = document.createElement('span'); badge.className = 'badge'; badge.append(flagIcon(), document.createElement('b')); el.appendChild(badge); }
+      if (!nb && badge) badge.remove();
+      if (nb) badge.lastChild.textContent = nb > 1 ? String(nb) : '';
+      el.setAttribute('aria-label', b.i.text + ', ' + b.i.puffs + (b.i.puffs === 1 ? ' puff' : ' puffs') + (b.f < 1 ? ', fading' : '') + (nb ? ', being built by ' + b.i.builders.join(', ') : ''));
     });
     for (const [id, el] of els) {
       if (seen.has(id)) continue;
@@ -154,6 +172,7 @@
     biggest: 'Clouds in the sky, most puffed first.',
     rising: 'Most puffed in the last 24 hours.',
     new: 'Newest ideas first.',
+    built: 'Ideas someone has put their name to. Use the flag on any idea to add yours.',
     all: 'Everything ever sent up, including ideas that have drifted off. Click one to bring it back.',
   };
   function renderList() {
@@ -161,6 +180,7 @@
     if (tab === 'biggest') rows = rows.filter((r) => r.up).sort((a, b) => b.i.puffs - a.i.puffs || a.i.id - b.i.id);
     if (tab === 'rising') rows = rows.filter((r) => r.i.recent > 0).sort((a, b) => b.i.recent - a.i.recent || b.i.puffs - a.i.puffs);
     if (tab === 'new') rows = rows.filter((r) => r.up).sort((a, b) => b.i.created - a.i.created);
+    if (tab === 'built') rows = rows.filter((r) => r.i.builders.length).sort((a, b) => b.i.builders.length - a.i.builders.length || b.i.puffs - a.i.puffs);
     if (tab === 'all') rows = rows.sort((a, b) => b.i.puffs - a.i.puffs || a.i.id - b.i.id);
     rows = rows.slice(0, 100);
     const value = (r) => (tab === 'rising' ? r.i.recent : r.i.puffs);
@@ -172,11 +192,10 @@
       b.type = 'button'; b.className = 'row' + (r.up ? '' : ' off');
       const num = document.createElement('span'); num.className = 'n'; num.textContent = n + 1;
       const t = document.createElement('span'); t.className = 't'; t.textContent = r.i.text;
-      if (!r.up || r.f < 1) {
-        const s = document.createElement('small');
-        s.textContent = r.up ? 'fading' : 'drifted off';
-        t.appendChild(s);
-      }
+      const notes = [];
+      if (r.i.builders.length) notes.push('Building: ' + r.i.builders.join(', '));
+      if (!r.up) notes.push('drifted off'); else if (r.f < 1) notes.push('fading');
+      if (notes.length) { const s = document.createElement('small'); s.textContent = notes.join(' · '); t.appendChild(s); }
       const bar = document.createElement('span'); bar.className = 'bar'; bar.setAttribute('aria-hidden', 'true');
       const fill = document.createElement('i');
       fill.style.width = Math.round(value(r) / max * 100) + '%';
@@ -186,12 +205,20 @@
       p.textContent = (tab === 'rising' ? '+' : '') + value(r);
       b.append(num, t, bar, p);
       b.addEventListener('click', (e) => puff(r.i.id, e));
-      li.appendChild(b);
+      const fb = document.createElement('button');
+      fb.type = 'button';
+      fb.className = 'flagbtn' + (building.has(r.i.id) ? ' me' : r.i.builders.length ? ' on' : '');
+      fb.setAttribute('aria-label', 'Who is building ' + r.i.text + '? ' + (r.i.builders.length || 'Nobody') + ' so far');
+      fb.appendChild(flagIcon());
+      if (r.i.builders.length) fb.append(String(r.i.builders.length));
+      fb.addEventListener('click', () => openBuild(r.i.id));
+      li.className = 'rw';
+      li.append(b, fb);
       return li;
     }));
     if (!rows.length) {
       const li = document.createElement('li'); li.className = 'none';
-      li.textContent = tab === 'rising' ? 'Nothing puffed in the last 24 hours.' : 'Nothing here yet.';
+      li.textContent = tab === 'rising' ? 'Nothing puffed in the last 24 hours.' : tab === 'built' ? 'Nobody has put their name to anything yet. Use the flag next to an idea.' : 'Nothing here yet.';
       list.appendChild(li);
     }
   }
@@ -205,7 +232,54 @@
     chip.textContent = 'Out of puffs. More in ' + (mins >= 60 ? Math.round(mins / 60) + 'h' : mins + 'm');
   }
 
-  function render() { skyTime(); renderSky(); renderList(); renderChip(); }
+  // ---------- "I am building this" ----------
+  const store = { get() { try { return localStorage.getItem('manifest-name') || ''; } catch (e) { return ''; } },
+    set(v) { try { localStorage.setItem('manifest-name', v); } catch (e) { /* private mode */ } } };
+  function renderBuild() {
+    if (openId === null) return;
+    const i = S.ideas.find((x) => x.id === openId);
+    if (!i) { dlg.close(); return; }
+    const isMine = building.has(i.id);
+    bTitle.textContent = i.text;
+    bNames.replaceChildren(...(i.builders.length ? i.builders : [null]).map((n) => {
+      const li = document.createElement('li');
+      if (n === null) { li.className = 'nobody'; li.textContent = 'Nobody yet. Be the first.'; } else li.textContent = n;
+      return li;
+    }));
+    bGo.textContent = isMine ? 'Change my name' : 'I am building this';
+    bStop.hidden = !isMine;
+  }
+  function openBuild(id) {
+    openId = id; bName.value = store.get(); renderBuild();
+    if (!dlg.open) dlg.showModal();
+  }
+  dlg.addEventListener('close', () => { openId = null; });
+  dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
+  $('#b-close').addEventListener('click', () => dlg.close());
+  bForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = clean(bName.value);
+    if (!name) { bName.focus(); return; }
+    if (busy || openId === null) return;
+    busy = true;
+    try {
+      const r = await api('/api/ideas/' + openId + '/build', { name });
+      if (r.ok) { store.set(name); const id = openId; dlg.close(); take(r.data); wiggle(id, 'pop'); say('Flag planted. Good luck.'); bumpedNote(r.data); }
+      else say(r.data.error === 'long' ? 'Keep your name to 20 characters.' : 'That did not work. Try again.');
+    } catch (err) { say('Could not reach the sky. Try again.'); }
+    busy = false;
+  });
+  bStop.addEventListener('click', async () => {
+    if (busy || openId === null) return;
+    busy = true;
+    try {
+      const r = await api('/api/ideas/' + openId + '/unbuild', {});
+      if (r.ok) { dlg.close(); take(r.data); say('Your name is off it.'); } else say('That did not work. Try again.');
+    } catch (err) { say('Could not reach the sky. Try again.'); }
+    busy = false;
+  });
+
+  function render() { skyTime(); renderSky(); renderList(); renderChip(); renderBuild(); }
 
   // ---------- actions ----------
   function plusOne(e) {

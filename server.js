@@ -17,6 +17,7 @@ const num = (name, fallback) => {
 // The rules of the game. All can be changed from the silo's environment.
 export const RULES = {
   maxLength: 30, // characters per idea
+  maxName: 20, // characters in a builder's name
   skyLimit: num('SKY_LIMIT', 50), // clouds the sky holds
   puffsPerDay: num('PUFFS_PER_DAY', 10), // per visitor, resets at 00:00 UTC
   fadeStartHours: num('FADE_START_HOURS', 72), // untouched this long: starts to shrink and grey
@@ -47,6 +48,13 @@ async function migrate() {
       at timestamptz NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS puff_events_at ON puff_events (at);
+    CREATE TABLE IF NOT EXISTS builders (
+      idea_id integer NOT NULL REFERENCES ideas(id) ON DELETE CASCADE,
+      visitor text NOT NULL,
+      name varchar(40) NOT NULL,
+      at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY (idea_id, visitor)
+    );
   `);
 }
 
@@ -85,6 +93,11 @@ async function puffsLeft(who, db = pool) {
   return Math.max(0, RULES.puffsPerDay - (r.rows[0]?.used ?? 0));
 }
 
+async function mine(who) {
+  const r = await pool.query('SELECT idea_id FROM builders WHERE visitor = $1', [who]);
+  return { left: await puffsLeft(who), building: r.rows.map((x) => x.idea_id) };
+}
+
 // ---------- state ----------
 
 async function publicState() {
@@ -92,7 +105,8 @@ async function publicState() {
     SELECT i.id, i.text, i.puffs, i.in_sky,
            extract(epoch FROM i.created_at) * 1000 AS created,
            extract(epoch FROM i.last_puff_at) * 1000 AS last,
-           COALESCE(r.n, 0)::int AS recent
+           COALESCE(r.n, 0)::int AS recent,
+           COALESCE((SELECT json_agg(b.name ORDER BY b.at) FROM builders b WHERE b.idea_id = i.id), '[]'::json) AS builders
     FROM ideas i
     LEFT JOIN (SELECT idea_id, count(*) AS n FROM puff_events
                WHERE at > now() - interval '24 hours' GROUP BY 1) r ON r.idea_id = i.id
@@ -103,7 +117,7 @@ async function publicState() {
     rules: RULES,
     ideas: r.rows.map((x) => ({
       id: x.id, text: x.text, puffs: x.puffs, sky: x.in_sky,
-      created: Math.round(x.created), last: Math.round(x.last), recent: x.recent,
+      created: Math.round(x.created), last: Math.round(x.last), recent: x.recent, builders: x.builders,
     })),
   };
 }
@@ -144,6 +158,7 @@ async function tx(fn) {
 
 // Over the limit: the earliest cloud nobody has puffed goes first.
 // If every cloud has been puffed, the one left alone longest goes.
+// A cloud somebody is building is never bumped.
 async function makeRoom(db, keepId) {
   const bumped = [];
   for (;;) {
@@ -151,6 +166,7 @@ async function makeRoom(db, keepId) {
     if (c.rows[0].n <= RULES.skyLimit) break;
     const v = await db.query(`
       SELECT id, text FROM ideas WHERE in_sky AND id <> $1
+        AND NOT EXISTS (SELECT 1 FROM builders b WHERE b.idea_id = ideas.id)
       ORDER BY (puffs = 0) DESC,
                CASE WHEN puffs = 0 THEN created_at ELSE last_puff_at END ASC, id ASC
       LIMIT 1`, [keepId]);
@@ -183,7 +199,8 @@ async function sweep() {
   try {
     const r = await pool.query(
       `UPDATE ideas SET in_sky = false
-       WHERE in_sky AND last_puff_at < now() - ($1 || ' hours')::interval`, [RULES.fadeEndHours]);
+       WHERE in_sky AND last_puff_at < now() - ($1 || ' hours')::interval
+         AND NOT EXISTS (SELECT 1 FROM builders b WHERE b.idea_id = ideas.id)`, [RULES.fadeEndHours]);
     await pool.query(`DELETE FROM puff_events WHERE at < now() - interval '8 days'`);
     await pool.query(`DELETE FROM budget WHERE day < (now() AT TIME ZONE 'utc')::date - 7`);
     if (r.rowCount) broadcast();
@@ -215,7 +232,7 @@ app.get('/healthz', (req, res) => res.json({ ok: true }));
 app.get('/api/state', async (req, res) => {
   const who = visitor(req, res);
   res.set('Cache-Control', 'no-store');
-  res.json({ ...(await publicState()), me: { left: await puffsLeft(who) } });
+  res.json({ ...(await publicState()), me: await mine(who) });
 });
 
 app.get('/events', async (req, res) => {
@@ -242,7 +259,7 @@ async function reply(res, who, result) {
   if (result.error && result.error !== 'out') return res.status(result.status).json({ error: result.error });
   broadcast();
   res.status(result.error ? 429 : 200).json({
-    ...result, ...(await publicState()), me: { left: await puffsLeft(who) },
+    ...result, ...(await publicState()), me: await mine(who),
   });
 }
 
@@ -271,6 +288,36 @@ app.post('/api/ideas/:id/puff', ours, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'bad id' });
   await reply(res, who, await tx((db) => puff(db, who, id)));
+});
+
+// "I am building this": a name against an idea, one per visitor per idea.
+app.post('/api/ideas/:id/build', ours, async (req, res) => {
+  const who = visitor(req, res);
+  const id = Number(req.params.id);
+  const name = clean(req.body?.name);
+  const length = [...name].length;
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'bad id' });
+  if (!length) return res.status(400).json({ error: 'empty' });
+  if (length > RULES.maxName) return res.status(400).json({ error: 'long' });
+  const result = await tx(async (db) => {
+    const idea = await db.query('SELECT id FROM ideas WHERE id = $1', [id]);
+    if (!idea.rows[0]) return { error: 'gone', status: 404 };
+    await db.query(`
+      INSERT INTO builders (idea_id, visitor, name) VALUES ($1, $2, $3)
+      ON CONFLICT (idea_id, visitor) DO UPDATE SET name = EXCLUDED.name`, [id, who, name]);
+    // Taking it on brings the cloud back, fresh.
+    await db.query('UPDATE ideas SET in_sky = true, last_puff_at = now() WHERE id = $1', [id]);
+    return { id, bumped: await makeRoom(db, id) };
+  });
+  await reply(res, who, result);
+});
+
+app.post('/api/ideas/:id/unbuild', ours, async (req, res) => {
+  const who = visitor(req, res);
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'bad id' });
+  await pool.query('DELETE FROM builders WHERE idea_id = $1 AND visitor = $2', [id, who]);
+  await reply(res, who, { id });
 });
 
 app.use((err, req, res, next) => {

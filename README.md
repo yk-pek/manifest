@@ -8,6 +8,7 @@ A sky of ideas for the Alternet. Anyone can send an idea up in 30 characters. It
 - **Puffs:** each visitor gets 10 a day (resets at 00:00 UTC). Sending an idea is free.
 - **Fading:** a cloud nobody clicks for 3 days starts to shrink and grey; after 14 days it drifts out of the sky. One click from anyone restores it, even after it has drifted off (it stays in the All-time list).
 - **The sky holds 50 clouds.** When a 51st arrives, the earliest cloud nobody has puffed is bumped. If every cloud has been puffed, the one left alone longest goes.
+- **"I am building this":** the flag next to any idea opens a box where someone puts a name (up to 20 characters) against it. Free, one name per visitor per idea, and they can take it off again from the same browser. A cloud someone is building shows a flag, does not fade and is never bumped.
 - **Visitors are anonymous:** a random cookie, stored only as a hash. No wallet, no sign-in.
 
 ## Settings (environment)
@@ -26,6 +27,7 @@ A sky of ideas for the Alternet. Anyone can send an idea up in 30 characters. It
 - `GET /api/state` → ideas, rules and your puffs left
 - `POST /api/ideas` `{ "text": "..." }`
 - `POST /api/ideas/:id/puff`
+- `POST /api/ideas/:id/build` `{ "name": "..." }` and `POST /api/ideas/:id/unbuild`
 - `GET /events` → server-sent events with the full state on every change
 
 Writes need the header `X-Manifest: 1`.

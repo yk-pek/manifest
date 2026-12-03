@@ -6,7 +6,7 @@ process.env.SKY_LIMIT = '5';
 process.env.PUFFS_PER_DAY = '3';
 const { start, pool, clean, normalise } = await import('../server.js');
 
-await pool.query('DROP TABLE IF EXISTS puff_events, budget, ideas');
+await pool.query('DROP TABLE IF EXISTS builders, puff_events, budget, ideas');
 const server = await start(0);
 const base = `http://127.0.0.1:${server.address().port}`;
 
@@ -95,6 +95,41 @@ test('untouched clouds drift off after the fade, and one puff restores them', as
   assert.ok(r.data.now - i.last > 199 * 3600000, 'client can see it is fading');
   r = await a(`/api/ideas/${id}/puff`, {});
   assert.ok(r.data.now - find(r.data, 'old idea').last < 5000, 'fresh again');
+});
+
+test('I am building this', async () => {
+  await pool.query('TRUNCATE ideas RESTART IDENTITY CASCADE');
+  const a = person(), b = person();
+  for (const t of ['one', 'two', 'three', 'four', 'five']) await a('/api/ideas', { text: t });
+  let s = (await a('/api/state')).data;
+  const one = find(s, 'one').id;
+  assert.equal((await a(`/api/ideas/${one}/build`, { name: '' })).status, 400);
+  assert.equal((await a(`/api/ideas/${one}/build`, { name: 'x'.repeat(21) })).status, 400);
+  let r = await a(`/api/ideas/${one}/build`, { name: ' Ada ' });
+  assert.deepEqual(find(r.data, 'one').builders, ['Ada']);
+  assert.deepEqual(r.data.me.building, [one]);
+  assert.equal(r.data.me.left, 3, 'free');
+  r = await a(`/api/ideas/${one}/build`, { name: 'Ada L' });
+  assert.deepEqual(find(r.data, 'one').builders, ['Ada L'], 'same person, new name, still one entry');
+  r = await b(`/api/ideas/${one}/build`, { name: 'Bo' });
+  assert.deepEqual(find(r.data, 'one').builders, ['Ada L', 'Bo']);
+  assert.deepEqual((await b('/api/state')).data.me.building, [one]);
+  // "one" is the earliest unpuffed cloud, but it is being built, so "two" goes
+  r = await a('/api/ideas', { text: 'six' });
+  assert.deepEqual(r.data.bumped, ['two']);
+  // and it does not drift off with age
+  await pool.query(`UPDATE ideas SET last_puff_at = now() - interval '900 hours' WHERE id = $1`, [one]);
+  await pool.query(`UPDATE ideas SET in_sky = false WHERE in_sky AND last_puff_at < now() - interval '336 hours'
+    AND NOT EXISTS (SELECT 1 FROM builders b WHERE b.idea_id = ideas.id)`);
+  assert.equal(find((await a('/api/state')).data, 'one').sky, true);
+  // stopping
+  r = await a(`/api/ideas/${one}/unbuild`, {});
+  assert.deepEqual(find(r.data, 'one').builders, ['Bo']);
+  assert.deepEqual(r.data.me.building, []);
+  // taking on a drifted idea brings it back
+  r = await b(`/api/ideas/${find(r.data, 'two').id}/build`, { name: 'Bo' });
+  assert.equal(find(r.data, 'two').sky, true);
+  assert.equal(inSky(r.data).length, 5);
 });
 
 test.after(async () => { server.close(); server.closeAllConnections(); await pool.end(); });
