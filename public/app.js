@@ -11,7 +11,8 @@
   const trees = new Map();
 
   let S = { ideas: [], rules: { skyLimit: 50, puffsPerDay: 10, fadeStartHours: 72, fadeEndHours: 336, maxLength: 30 } };
-  let left = null, skew = 0, tab = 'biggest', busy = false, building = new Set(), openId = null;
+  let left = null, skew = 0, tab = 'biggest', busy = false, building = new Set(), openId = null, picking = false;
+  const bOver = $('#b-over'), bPickRow = $('#b-pickrow'), bPick = $('#b-pick'), bWho = $('#b-who');
   const dlg = $('#build'), bTitle = $('#b-title'), bNames = $('#b-names'), bForm = $('#b-form'), bName = $('#b-name'), bGo = $('#b-go'), bStop = $('#b-stop');
   const els = new Map();
 
@@ -243,9 +244,9 @@
       const fb = document.createElement('button');
       fb.type = 'button';
       fb.className = 'flagbtn' + (building.has(r.i.id) ? ' me' : r.i.builders.length ? ' on' : '');
-      fb.setAttribute('aria-label', 'Who is building ' + r.i.text + '? ' + (r.i.builders.length || 'Nobody') + ' so far');
-      fb.appendChild(flagIcon());
-      if (r.i.builders.length) fb.append(String(r.i.builders.length));
+      fb.setAttribute('aria-label', (building.has(r.i.id) ? 'You are building ' : 'Claim and build ') + r.i.text + '. ' + (r.i.builders.length || 'Nobody') + ' building so far');
+      const nb = r.i.builders.length;
+      fb.append(flagIcon(), building.has(r.i.id) ? 'You are in' : nb ? nb + ' building' : 'Build it');
       fb.addEventListener('click', () => openBuild(r.i.id));
       li.className = 'rw';
       li.append(b, fb);
@@ -274,6 +275,11 @@
     if (openId === null) return;
     const i = S.ideas.find((x) => x.id === openId);
     if (!i) { dlg.close(); return; }
+    bOver.textContent = picking ? 'Claim an idea to build' : 'Who is building';
+    bPickRow.hidden = !picking;
+    bTitle.hidden = picking;
+    bWho.hidden = !picking || !i.builders.length;
+    bNames.hidden = picking && !i.builders.length;
     const isMine = building.has(i.id);
     bTitle.textContent = i.text;
     bNames.replaceChildren(...(i.builders.length ? i.builders : [null]).map((n) => {
@@ -285,10 +291,24 @@
     bStop.hidden = !isMine;
   }
   function openBuild(id) {
-    openId = id; bName.value = store.get(); renderBuild();
+    picking = false; openId = id; bName.value = store.get(); renderBuild();
     if (!dlg.open) dlg.showModal();
   }
-  dlg.addEventListener('close', () => { openId = null; });
+  // From the "Claim an idea" button: choose the idea first.
+  function openPick() {
+    const choices = S.ideas.filter((i) => i.builders.length || (i.sky && fresh(i) > 0)).sort((a, b) => b.puffs - a.puffs || a.id - b.id);
+    if (!choices.length) { say('Send an idea up first, then claim it.'); input.focus(); return; }
+    bPick.replaceChildren(...choices.map((i) => {
+      const o = document.createElement('option'); o.value = String(i.id);
+      o.textContent = i.text + (i.builders.length ? ' (' + i.builders.length + ' building)' : '');
+      return o;
+    }));
+    picking = true; openId = choices[0].id; bName.value = store.get(); renderBuild();
+    if (!dlg.open) dlg.showModal();
+  }
+  bPick.addEventListener('change', () => { openId = Number(bPick.value); renderBuild(); });
+  $('#claim').addEventListener('click', openPick);
+  dlg.addEventListener('close', () => { openId = null; picking = false; });
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
   $('#b-close').addEventListener('click', () => dlg.close());
   bForm.addEventListener('submit', async (e) => {
